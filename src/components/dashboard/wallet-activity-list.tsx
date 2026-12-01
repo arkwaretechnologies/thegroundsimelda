@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { effectiveTopupStatus } from "@/lib/wallet/topup";
 import { PendingTopupModal } from "@/components/dashboard/pending-topup-modal";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,8 @@ function mergeActivity(
   return items;
 }
 
+const WALLET_ACTIVITY_PAGE_SIZE = 5;
+
 function topupBadgeVariant(
   status: ReturnType<typeof effectiveTopupStatus>
 ): "warning" | "outline" | "secondary" {
@@ -62,11 +65,23 @@ export function WalletActivityList({
 }) {
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [page, setPage] = useState(0);
 
   const items = useMemo(
     () => mergeActivity(transactions, topups),
     [transactions, topups]
   );
+
+  const pageCount = Math.max(1, Math.ceil(items.length / WALLET_ACTIVITY_PAGE_SIZE));
+  const safePage = Math.min(page, pageCount - 1);
+  const pageItems = items.slice(
+    safePage * WALLET_ACTIVITY_PAGE_SIZE,
+    safePage * WALLET_ACTIVITY_PAGE_SIZE + WALLET_ACTIVITY_PAGE_SIZE
+  );
+
+  useEffect(() => {
+    setPage((p) => Math.min(p, pageCount - 1));
+  }, [pageCount]);
 
   function openPending(topupId: string) {
     setPendingId(topupId);
@@ -90,7 +105,7 @@ export function WalletActivityList({
             No transactions yet.
           </li>
         )}
-        {items.map((item) => {
+        {pageItems.map((item) => {
           if (item.kind === "tx") {
             const tx = item.data;
             return (
@@ -172,6 +187,46 @@ export function WalletActivityList({
           );
         })}
       </ul>
+      {items.length > WALLET_ACTIVITY_PAGE_SIZE ? (
+        <div
+          className={cn(
+            "mt-4 flex flex-wrap items-center justify-between gap-2",
+            variant === "wallet" && "border-t border-border/60 pt-3",
+            variant === "history" && "border-t border-white/[0.06] pt-3"
+          )}
+        >
+          <p className="text-xs text-muted-foreground">
+            {safePage * WALLET_ACTIVITY_PAGE_SIZE + 1}–
+            {Math.min(
+              (safePage + 1) * WALLET_ACTIVITY_PAGE_SIZE,
+              items.length
+            )}{" "}
+            of {items.length}
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage <= 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={safePage >= pageCount - 1}
+              onClick={() =>
+                setPage((p) => Math.min(pageCount - 1, p + 1))
+              }
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <PendingTopupModal
         topupId={pendingId}
         open={modalOpen}

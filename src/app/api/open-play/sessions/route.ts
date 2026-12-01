@@ -47,14 +47,17 @@ export async function GET(request: Request) {
   const sessionIds = sessionRows.map((s) => s.id);
 
   let countBySession: Record<string, number> = {};
-  let myRegBySession: Record<string, string> = {};
+  let myRegBySession: Record<
+    string,
+    { status: string; registration_id: string }
+  > = {};
 
   if (sessionIds.length > 0) {
     const [counts, { data: myRegs, error: myRegError }] = await Promise.all([
       countOpenPlayRegistrations(supabase, sessionIds),
       supabase
         .from("open_play_registrations")
-        .select("session_id, status")
+        .select("id, session_id, status")
         .eq("profile_id", user.id)
         .in("session_id", sessionIds)
         .neq("status", "cancelled"),
@@ -63,27 +66,33 @@ export async function GET(request: Request) {
     countBySession = Object.fromEntries(counts);
 
     if (!myRegError) {
-      myRegBySession = (myRegs ?? []).reduce<Record<string, string>>(
-        (acc, row) => {
-          acc[row.session_id] = row.status;
-          return acc;
-        },
-        {}
-      );
+      myRegBySession = (myRegs ?? []).reduce<
+        Record<string, { status: string; registration_id: string }>
+      >((acc, row) => {
+        acc[row.session_id] = {
+          status: row.status,
+          registration_id: row.id,
+        };
+        return acc;
+      }, {});
     }
   }
 
   return NextResponse.json({
-    sessions: sessionRows.map((s) => ({
-      id: s.id,
-      title: s.title ?? "Open Play",
-      starts_at: s.starts_at,
-      ends_at: s.ends_at,
-      status: s.status,
-      max_players: s.max_players,
-      court_names: sessionCourtNames(s),
-      registered_count: countBySession[s.id] ?? 0,
-      my_registration_status: myRegBySession[s.id] ?? null,
-    })),
+    sessions: sessionRows.map((s) => {
+      const mine = myRegBySession[s.id];
+      return {
+        id: s.id,
+        title: s.title ?? "Open Play",
+        starts_at: s.starts_at,
+        ends_at: s.ends_at,
+        status: s.status,
+        max_players: s.max_players,
+        court_names: sessionCourtNames(s),
+        registered_count: countBySession[s.id] ?? 0,
+        my_registration_status: mine?.status ?? null,
+        my_registration_id: mine?.registration_id ?? null,
+      };
+    }),
   });
 }

@@ -13,9 +13,13 @@ export function formatCurrency(cents: number, currency = "PHP") {
   }).format(cents / 100);
 }
 
+const MANILA_TZ = "Asia/Manila";
+
+/** Philippines locale date and time (Asia/Manila). */
 export function formatDate(date: string | Date) {
   return new Intl.DateTimeFormat("en-PH", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: MANILA_TZ,
   }).format(typeof date === "string" ? new Date(date) : date);
 }

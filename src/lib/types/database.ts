@@ -23,11 +23,8 @@ export type QueueStatus = "waiting" | "playing" | "done" | "left";
 export type MatchStatus = "assigned" | "active" | "completed";
 export type MatchTeam = "a" | "b";
 export type AttendanceEvent = "check_in" | "open_play" | "checkout";
-export type SkillLevel =
-  | "beginner"
-  | "intermediate"
-  | "advanced"
-  | "professional";
+import type { SkillLevel } from "@/lib/skill-level";
+export type { SkillLevel };
 export type Gender = "male" | "female";
 
 export const DEFAULT_BRANCH_ID =

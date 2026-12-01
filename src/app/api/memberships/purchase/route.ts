@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  isMembershipSlotsFullError,
+  mapMembershipPurchaseError,
+} from "@/lib/membership/offer";
 import { createClient } from "@/lib/supabase/server";
 
 const schema = z.object({ plan_id: z.string().uuid() });
@@ -23,7 +27,16 @@ export async function POST(request: Request) {
   });
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    const message = mapMembershipPurchaseError(error.message);
+    return NextResponse.json(
+      {
+        error: message,
+        ...(isMembershipSlotsFullError(error.message)
+          ? { code: "membership_slots_full" }
+          : {}),
+      },
+      { status: 400 }
+    );
   }
 
   return NextResponse.json({ membership: data });

@@ -26,8 +26,8 @@ import {
   SKILL_LEVEL_NONE,
   SKILL_LEVELS,
   skillLevelFromSelect,
-  type SkillLevel,
 } from "@/lib/skill-level";
+import type { SkillLevel } from "@/lib/skill-level";
 
 export type ProfileFormValues = {
   full_name: string | null;

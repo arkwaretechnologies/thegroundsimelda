@@ -1,7 +1,10 @@
 import { z } from "zod";
 
+/** Ordered lowest to highest for profile select and display. */
 export const SKILL_LEVELS = [
   "beginner",
+  "novice",
+  "low_intermediate",
   "intermediate",
   "advanced",
   "professional",
@@ -11,6 +14,8 @@ export type SkillLevel = (typeof SKILL_LEVELS)[number];
 
 export const SKILL_LEVEL_LABELS: Record<SkillLevel, string> = {
   beginner: "Beginner",
+  novice: "Novice",
+  low_intermediate: "Low intermediate",
   intermediate: "Intermediate",
   advanced: "Advanced",
   professional: "Professional",

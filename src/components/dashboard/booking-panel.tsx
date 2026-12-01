@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { manilaToday } from "@/lib/open-play/sessions";
+import type { OpenPlayRegistrationQuote } from "@/lib/open-play/registration-quote";
 import { mapBookingErrorMessage } from "@/lib/booking/court-availability";
 import {
   findBookingConflict,
@@ -89,6 +90,16 @@ function toastExclusiveSlotUnavailable() {
   );
 }
 
+function canCancelOpenPlayRegistration(
+  status: string,
+  startsAt: string
+): boolean {
+  return status === "registered" && new Date(startsAt).getTime() > Date.now();
+}
+
+const CANCEL_OPEN_PLAY_CONFIRM =
+  "Cancel this open play registration? Only allowed before the session starts. Wallet is not refunded.";
+
 type OpenPlaySession = {
   id: string;
   title: string;
@@ -99,6 +110,7 @@ type OpenPlaySession = {
   court_names: string;
   registered_count: number;
   my_registration_status?: string | null;
+  my_registration_id?: string | null;
 };
 
 type Booking = {
@@ -112,11 +124,47 @@ type Booking = {
 
 type OpenPlayRegistrationItem = {
   id: string;
+  session_id: string;
   status: string;
   fee_cents: number;
   session_title: string;
   starts_at: string;
 };
+
+const ACTIVITY_PAGE_SIZE = 5;
+
+type ActivityRow =
+  | { kind: "booking"; id: string; starts_at: string; booking: Booking }
+  | {
+      kind: "registration";
+      id: string;
+      starts_at: string;
+      registration: OpenPlayRegistrationItem;
+    };
+
+function mergeActivityRows(
+  bookings: Booking[],
+  registrations: OpenPlayRegistrationItem[]
+): ActivityRow[] {
+  const rows: ActivityRow[] = [
+    ...bookings.map((booking) => ({
+      kind: "booking" as const,
+      id: booking.id,
+      starts_at: booking.starts_at,
+      booking,
+    })),
+    ...registrations.map((registration) => ({
+      kind: "registration" as const,
+      id: registration.id,
+      starts_at: registration.starts_at,
+      registration,
+    })),
+  ];
+  rows.sort(
+    (a, b) => new Date(b.starts_at).getTime() - new Date(a.starts_at).getTime()
+  );
+  return rows;
+}
 
 export function BookingPanel({
   exclusiveCourts,
@@ -144,7 +192,8 @@ export function BookingPanel({
   const router = useRouter();
   const [type, setType] = useState<"exclusive" | "open_play">("exclusive");
   const [topUpOpen, setTopUpOpen] = useState(false);
-  const [sessionFeeCents, setSessionFeeCents] = useState<number | null>(null);
+  const [sessionQuote, setSessionQuote] =
+    useState<OpenPlayRegistrationQuote | null>(null);
   const [courtId, setCourtId] = useState(() => exclusiveCourts[0]?.id ?? "");
   const [liveOccupancy, setLiveOccupancy] = useState(courtOccupancy);
   const [liveBlocks, setLiveBlocks] = useState(courtBlocks);
@@ -239,7 +288,7 @@ export function BookingPanel({
 
   useEffect(() => {
     if (!sessionId || type !== "open_play") {
-      setSessionFeeCents(null);
+      setSessionQuote(null);
       return;
     }
     let cancelled = false;
@@ -247,16 +296,18 @@ export function BookingPanel({
       .then((res) => res.json())
       .then((data) => {
         if (!cancelled && typeof data.fee_cents === "number") {
-          setSessionFeeCents(data.fee_cents);
+          setSessionQuote(data as OpenPlayRegistrationQuote);
         }
       })
       .catch(() => {
-        if (!cancelled) setSessionFeeCents(null);
+        if (!cancelled) setSessionQuote(null);
       });
     return () => {
       cancelled = true;
     };
   }, [sessionId, type]);
+
+  const sessionFeeCents = sessionQuote?.fee_cents ?? null;
 
   const handleExclusiveSelection = useCallback(
     (selection: ExclusiveSelection | null) => {
@@ -362,6 +413,55 @@ export function BookingPanel({
     return true;
   }
 
+  async function reloadOpenPlaySessions() {
+    const res = await fetch(
+      `/api/open-play/sessions?date=${encodeURIComponent(opDate)}`
+    );
+    const data = await res.json();
+    if (res.ok && Array.isArray(data.sessions)) {
+      setSessions(data.sessions);
+    }
+  }
+
+  async function refreshSessionQuote(activeSessionId: string) {
+    const res = await fetch(
+      `/api/open-play/register?session_id=${activeSessionId}`
+    );
+    const data = await res.json();
+    if (typeof data.fee_cents === "number") {
+      setSessionQuote(data as OpenPlayRegistrationQuote);
+    }
+  }
+
+  async function cancelOpenPlayRegistration(
+    targetSessionId: string
+  ): Promise<void> {
+    if (!window.confirm(CANCEL_OPEN_PLAY_CONFIRM)) return;
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/open-play/register?session_id=${encodeURIComponent(targetSessionId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Cancellation failed"
+        );
+      }
+      toast.success("Registration cancelled");
+      await reloadOpenPlaySessions();
+      if (sessionId === targetSessionId) {
+        await refreshSessionQuote(targetSessionId);
+      }
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Cancellation failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function registerOpenPlay(): Promise<boolean> {
     if (!sessionId) return false;
     const res = await fetch("/api/open-play/register", {
@@ -375,7 +475,7 @@ export function BookingPanel({
       fee_cents?: number;
     };
     if (res.status === 402 || data.code === "insufficient_balance") {
-      const fee = data.fee_cents ?? sessionFeeCents ?? openPlayFeeCents;
+      const fee = data.fee_cents ?? sessionQuote?.fee_cents ?? openPlayFeeCents;
       toast.error(
         `Top up your wallet to register — ${formatCurrency(fee)} required`
       );
@@ -451,9 +551,31 @@ export function BookingPanel({
     exclusiveSelection !== null &&
     !exclusiveSelection.hasConflict;
 
-  const activityEmpty = bookings.length === 0 && registrations.length === 0;
+  const [activityPage, setActivityPage] = useState(0);
 
-  const registerFeeCents = sessionFeeCents ?? openPlayFeeCents;
+  const activityRows = useMemo(
+    () => mergeActivityRows(bookings, registrations),
+    [bookings, registrations]
+  );
+  const activityPageCount = Math.max(
+    1,
+    Math.ceil(activityRows.length / ACTIVITY_PAGE_SIZE)
+  );
+  const safeActivityPage = Math.min(activityPage, activityPageCount - 1);
+  const activitySlice = activityRows.slice(
+    safeActivityPage * ACTIVITY_PAGE_SIZE,
+    safeActivityPage * ACTIVITY_PAGE_SIZE + ACTIVITY_PAGE_SIZE
+  );
+  const activityEmpty = activityRows.length === 0;
+
+  useEffect(() => {
+    setActivityPage((p) => Math.min(p, activityPageCount - 1));
+  }, [activityPageCount]);
+
+  const registerFeeCents = sessionQuote?.fee_cents ?? openPlayFeeCents;
+  const openPlayIncludedFree = sessionQuote?.included_free === true;
+  const openPlayIncludedExhausted =
+    sessionQuote?.included_exhausted_today === true;
   const needsTopUp =
     registerFeeCents > 0 && walletBalanceCents < registerFeeCents;
 
@@ -558,7 +680,9 @@ export function BookingPanel({
                 {paymentComplete ? "Amount paid" : "Amount due"}
               </span>
               <span className="font-display font-semibold text-primary">
-                {formatCurrency(dialogFeeCents)}
+                {paymentDialogKind === "open_play" && openPlayIncludedFree
+                  ? "Included with membership"
+                  : formatCurrency(dialogFeeCents)}
               </span>
             </div>
             <div className="mt-2 flex justify-between gap-3">
@@ -598,7 +722,9 @@ export function BookingPanel({
                 >
                   {loading
                     ? "Processing…"
-                    : `Pay ${formatCurrency(dialogFeeCents)} from wallet`}
+                    : paymentDialogKind === "open_play" && openPlayIncludedFree
+                      ? "Register (included)"
+                      : `Pay ${formatCurrency(dialogFeeCents)} from wallet`}
                 </Button>
               </>
             )}
@@ -694,14 +820,39 @@ export function BookingPanel({
                   onChange={(e) => setOpDate(e.target.value)}
                 />
               </div>
-              {sessionId && sessionFeeCents !== null ? (
+              {sessionId && sessionQuote ? (
                 <p className="text-sm text-muted-foreground">
-                  Your fee for this session:{" "}
-                  <span className="font-medium text-pv-ink">
-                    {formatCurrency(sessionFeeCents)}
-                  </span>
-                  {" · "}
-                  Wallet: {formatCurrency(walletBalanceCents)}
+                  {sessionQuote.included_free ? (
+                    <>
+                      <span className="font-medium text-pv-ink">
+                        Included with membership
+                      </span>
+                      {sessionQuote.included_per_day > 0
+                        ? ` (${sessionQuote.included_per_day} per Manila day)`
+                        : ""}
+                      {" · "}
+                      Wallet unchanged
+                    </>
+                  ) : openPlayIncludedExhausted ? (
+                    <>
+                      Included open play already used today · Additional
+                      session{" "}
+                      <span className="font-medium text-pv-ink">
+                        {formatCurrency(sessionQuote.fee_cents)}
+                      </span>
+                      {" · "}
+                      Wallet: {formatCurrency(walletBalanceCents)}
+                    </>
+                  ) : (
+                    <>
+                      Your fee for this session:{" "}
+                      <span className="font-medium text-pv-ink">
+                        {formatCurrency(sessionQuote.fee_cents)}
+                      </span>
+                      {" · "}
+                      Wallet: {formatCurrency(walletBalanceCents)}
+                    </>
+                  )}
                 </p>
               ) : null}
               <div className="space-y-2">
@@ -720,6 +871,10 @@ export function BookingPanel({
                     {sessions.map((s) => {
                       const full = s.registered_count >= s.max_players;
                       const registered = Boolean(s.my_registration_status);
+                      const canCancel = canCancelOpenPlayRegistration(
+                        s.my_registration_status ?? "",
+                        s.starts_at
+                      );
                       const selected = sessionId === s.id;
                       return (
                         <li key={s.id} className="w-full sm:w-[calc(50%-0.25rem)]">
@@ -745,12 +900,31 @@ export function BookingPanel({
                           {selected ? (
                             <div className="mt-2 space-y-2">
                               {registered ? (
-                                <Badge
-                                  variant="success"
-                                  className="capitalize"
-                                >
-                                  {s.my_registration_status?.replace("_", " ")}
-                                </Badge>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge
+                                    variant="success"
+                                    className="capitalize"
+                                  >
+                                    {s.my_registration_status?.replace(
+                                      "_",
+                                      " "
+                                    )}
+                                  </Badge>
+                                  {canCancel ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="min-h-9 touch-manipulation"
+                                      disabled={loading}
+                                      onClick={() =>
+                                        void cancelOpenPlayRegistration(s.id)
+                                      }
+                                    >
+                                      Cancel registration
+                                    </Button>
+                                  ) : null}
+                                </div>
                               ) : null}
                               {!registered && !full ? (
                                 needsTopUp ? (
@@ -771,7 +945,9 @@ export function BookingPanel({
                                       openPaymentDialog("open_play")
                                     }
                                   >
-                                    Register & pay from wallet
+                                    {openPlayIncludedFree
+                                      ? "Register (included)"
+                                      : "Register & pay from wallet"}
                                   </Button>
                                 )
                               ) : null}
@@ -799,37 +975,100 @@ export function BookingPanel({
           {activityEmpty && (
             <li className="text-sm text-muted-foreground">No bookings yet.</li>
           )}
-          {bookings.map((b) => (
-            <li
-              key={`b-${b.id}`}
-              className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-sm"
-            >
-              <div>
-                <p className="font-medium">{b.courts?.name ?? "Court"}</p>
-                <p className="text-muted-foreground">
-                  {formatDate(b.starts_at)} · Exclusive
-                </p>
-              </div>
-              <Badge variant="outline">{formatCurrency(b.fee_cents)}</Badge>
-            </li>
-          ))}
-          {registrations.map((r) => (
-            <li
-              key={`r-${r.id}`}
-              className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-sm"
-            >
-              <div>
-                <p className="font-medium">{r.session_title}</p>
-                <p className="text-muted-foreground">
-                  {formatDate(r.starts_at)} · Open play
-                </p>
-              </div>
-              <Badge variant="outline" className="capitalize">
-                {r.status.replace("_", " ")}
-              </Badge>
-            </li>
-          ))}
+          {activitySlice.map((row) =>
+            row.kind === "booking" ? (
+              <li
+                key={`b-${row.id}`}
+                className="flex items-center justify-between rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-sm"
+              >
+                <div>
+                  <p className="font-medium">
+                    {row.booking.courts?.name ?? "Court"}
+                  </p>
+                  <p className="text-muted-foreground">
+                    {formatDate(row.booking.starts_at)} · Exclusive
+                  </p>
+                </div>
+                <Badge variant="outline">
+                  {formatCurrency(row.booking.fee_cents)}
+                </Badge>
+              </li>
+            ) : (
+              <li
+                key={`r-${row.id}`}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] px-4 py-3 text-sm"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{row.registration.session_title}</p>
+                  <p className="text-muted-foreground">
+                    {formatDate(row.registration.starts_at)} · Open play
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+                  <Badge variant="outline" className="capitalize">
+                    {row.registration.status.replace("_", " ")}
+                  </Badge>
+                  {canCancelOpenPlayRegistration(
+                    row.registration.status,
+                    row.registration.starts_at
+                  ) ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loading}
+                      onClick={() =>
+                        void cancelOpenPlayRegistration(
+                          row.registration.session_id
+                        )
+                      }
+                    >
+                      Cancel
+                    </Button>
+                  ) : null}
+                </div>
+              </li>
+            )
+          )}
         </ul>
+        {!activityEmpty && activityRows.length > ACTIVITY_PAGE_SIZE ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+            <p className="text-xs text-muted-foreground">
+              {safeActivityPage * ACTIVITY_PAGE_SIZE + 1}–
+              {Math.min(
+                (safeActivityPage + 1) * ACTIVITY_PAGE_SIZE,
+                activityRows.length
+              )}{" "}
+              of {activityRows.length}
+            </p>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={safeActivityPage <= 0}
+                onClick={() =>
+                  setActivityPage((p) => Math.max(0, p - 1))
+                }
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={safeActivityPage >= activityPageCount - 1}
+                onClick={() =>
+                  setActivityPage((p) =>
+                    Math.min(activityPageCount - 1, p + 1)
+                  )
+                }
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );

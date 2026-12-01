@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { parseOpenPlayRegistrationQuote } from "@/lib/open-play/registration-quote";
 import { createClient } from "@/lib/supabase/server";
 
 const postSchema = z.object({
@@ -26,25 +27,32 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Invalid session_id" }, { status: 400 });
   }
 
-  const { data: feeCents, error: feeError } = await supabase.rpc(
-    "quote_open_play_registration_fee",
-    { p_session_id: parsed.data }
-  );
+  const [{ data: detail, error: detailError }, { data: wallet }] =
+    await Promise.all([
+      supabase.rpc("quote_open_play_registration_detail", {
+        p_session_id: parsed.data,
+      }),
+      supabase
+        .from("wallets")
+        .select("balance_cents")
+        .eq("profile_id", user.id)
+        .maybeSingle(),
+    ]);
 
-  if (feeError) {
-    return NextResponse.json({ error: feeError.message }, { status: 400 });
+  if (detailError) {
+    return NextResponse.json({ error: detailError.message }, { status: 400 });
   }
 
-  const { data: wallet } = await supabase
-    .from("wallets")
-    .select("balance_cents")
-    .eq("profile_id", user.id)
-    .maybeSingle();
+  const quote = parseOpenPlayRegistrationQuote(
+    detail,
+    wallet?.balance_cents ?? 0
+  );
 
-  return NextResponse.json({
-    fee_cents: feeCents ?? 0,
-    balance_cents: wallet?.balance_cents ?? 0,
-  });
+  if (!quote) {
+    return NextResponse.json({ error: "Invalid quote response" }, { status: 500 });
+  }
+
+  return NextResponse.json(quote);
 }
 
 export async function POST(request: Request) {
@@ -62,12 +70,13 @@ export async function POST(request: Request) {
   }
 
   let feeCents = 0;
-  const { data: quotedFee } = await supabase.rpc(
-    "quote_open_play_registration_fee",
+  const { data: detail } = await supabase.rpc(
+    "quote_open_play_registration_detail",
     { p_session_id: parsed.data.session_id }
   );
-  if (typeof quotedFee === "number") {
-    feeCents = quotedFee;
+  const quote = parseOpenPlayRegistrationQuote(detail, 0);
+  if (quote) {
+    feeCents = quote.fee_cents;
   }
 
   const { data, error } = await supabase.rpc(
@@ -88,6 +97,32 @@ export async function POST(request: Request) {
         { status: 402 }
       );
     }
+    return NextResponse.json({ error: error.message }, { status: 400 });
+  }
+
+  return NextResponse.json({ registration: data });
+}
+
+export async function DELETE(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const sessionId = new URL(request.url).searchParams.get("session_id");
+  const parsed = z.string().uuid().safeParse(sessionId);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid session_id" }, { status: 400 });
+  }
+
+  const { data, error } = await supabase.rpc("member_cancel_open_play_session", {
+    p_session_id: parsed.data,
+  });
+
+  if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
 

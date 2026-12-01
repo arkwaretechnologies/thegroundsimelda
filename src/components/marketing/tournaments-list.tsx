@@ -5,8 +5,6 @@ import { Trophy, Users } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { Spotlight } from "@/components/motion/primitives";
 import type { PublicTournament } from "@/lib/marketing/public-schedule";
-import { getFeaturedTournament } from "@/lib/marketing/featured-tournament";
-import { FeaturedRegMyTournaTournament } from "@/components/marketing/featured-regmytourna-tournament";
 
 const MANILA = "Asia/Manila";
 
@@ -170,25 +168,9 @@ function DbTournamentGrid({ tournaments }: { tournaments: PublicTournament[] }) 
 }
 
 export function TournamentsList({ tournaments }: { tournaments: PublicTournament[] }) {
-  const featured = getFeaturedTournament();
-
-  if (!featured && tournaments.length === 0) {
+  if (tournaments.length === 0) {
     return <EmptyTournamentsPlaceholder />;
   }
 
-  return (
-    <div className="space-y-12">
-      {featured ? <FeaturedRegMyTournaTournament tournament={featured} /> : null}
-      {tournaments.length > 0 ? (
-        <div className="space-y-6">
-          {featured ? (
-            <h3 className="text-center text-sm font-semibold uppercase tracking-[0.2em] text-white/50">
-              More at The Grounds
-            </h3>
-          ) : null}
-          <DbTournamentGrid tournaments={tournaments} />
-        </div>
-      ) : null}
-    </div>
-  );
+  return <DbTournamentGrid tournaments={tournaments} />;
 }

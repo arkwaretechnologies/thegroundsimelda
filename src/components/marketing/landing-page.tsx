@@ -11,6 +11,7 @@ import {
 } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { BookCourtButton, useMemberGate } from "@/components/marketing/auth-modal";
+import { MembershipOfferSection } from "@/components/marketing/membership-offer-section";
 import { ScheduleBoard } from "@/components/marketing/schedule-board";
 import { TournamentsList } from "@/components/marketing/tournaments-list";
 import {
@@ -167,9 +168,11 @@ export function LandingPage({
   schedule,
   tournaments,
 }: {
+  membershipOffer,
+}: {
   schedule: PublicSchedule;
   tournaments: PublicTournament[];
-}) {
+  membershipOffer: PublicMembershipOffer;
   const reduce = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({
@@ -357,11 +360,25 @@ export function LandingPage({
       </section>
 
       {/* ───────────── Tournaments ───────────── */}
+      {membershipOffer.enabled ? (
+        <section id="membership" className="scroll-mt-20 pb-20 sm:pb-28">
+          <PageShell>
+            <SectionIntro
+              index="03"
+              label="Membership"
+              title={["Play more", "for less."]}
+              body="One monthly plan with member open play and shop perks — priced from the club settings, always in sync with the front desk."
+            />
+            <MembershipOfferSection offer={membershipOffer} />
+          </PageShell>
+        </section>
+      ) : null}
+
+      {/* ───────────── Tournaments ───────────── */}
       <section id="tournaments" className="scroll-mt-20 pb-20 sm:pb-28">
         <PageShell>
           <SectionIntro
-            index="03"
-            label="Tournaments"
+            index={membershipOffer.enabled ? "04" : "03"}
             title={["Compete at", "The Grounds."]}
             body="From friendly round robins to full brackets — test your game against the best players in the community."
           />
@@ -376,7 +393,7 @@ export function LandingPage({
         <PageShell>
           <SectionIntro
             index="04"
-            label="About us"
+            index={membershipOffer.enabled ? "05" : "04"}
             title={["More than", "a court."]}
             body={`${BRAND_NAME} brings pickleball, a café and a bar together in one place — somewhere to play hard, slow down over coffee, and stay for one more round with friends.`}
           />

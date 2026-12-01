@@ -12,6 +12,11 @@
    - `supabase/migrations/20261110140000_create_booking_debit_after_insert.sql` (FCFS: book row before wallet debit)
    - `supabase/migrations/20261110141500_create_booking_single_overload.sql` (drop duplicate `create_booking` signature)
    - `supabase/migrations/20261110143000_create_booking_fee_by_duration.sql` (fee = hourly rate × hours)
+   - `supabase/migrations/20261201120000_membership_monthly_offer.sql` (branch monthly offer, `purchase_membership`, open play quote)
+   - `supabase/migrations/20261209120000_membership_active_cap.sql` (active member cap + `membership_slot_status`)
+   - `supabase/migrations/20261209131500_membership_slots_full_message.sql` (cap purchase error copy)
+   - `supabase/migrations/20261210141500_quote_open_play_registration_detail.sql` (open play quote detail for member UI)
+   - `supabase/migrations/20261210150000_member_cancel_open_play.sql` (member self-cancel before session start)
 
 4. Confirm seed branch id matches env:
 
@@ -57,7 +62,14 @@ Use the **same** `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` 
 | Closures | Reservations week grid | `court_schedule_blocks` (times only) |
 | Walk-ins | Reservations | Confirmed `bookings` (no `walk_in_label` in member UI) |
 | Open Play schedules | Admin schedules | Marketing **Schedule → Open Play** (`listOpenPlaySessionsInRange`, same branch id) |
+| Monthly membership | Settings → Membership (enable, prices, perks) | Landing `#membership`, `/dashboard/membership`, `GET /api/marketing/membership-offer`, `GET /api/memberships/offer` |
 | Member book | — | `POST /api/bookings` → `create_booking` (insert then wallet debit; FCFS) |
+
+**Membership pricing sync (no deploy for price changes)**
+
+1. In **Admin** → **Settings** → **Membership**, enable the offer, set initial/renewal (centavos in DB), perks, open play per day, and shop discount → **Save** (activates the monthly plan, deactivates other plans on that branch).
+2. The marketing page and member app read `branch_settings` on the shared Supabase project; pages revalidate about every 60 seconds.
+3. Do not hardcode amounts in the member/website UI — display values come from Supabase only. Personalized “your price today” uses `membership_offer_price_cents` when the user is signed in.
 
 **Studio SQL smoke checks** (after migrations):
 

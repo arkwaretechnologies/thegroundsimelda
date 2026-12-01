@@ -84,6 +84,7 @@ export default async function BookingsPage() {
           ) as { title: string | null; starts_at: string } | null;
           return {
             id: r.id,
+            session_id: r.session_id,
             status: r.status,
             fee_cents: r.fee_cents,
             session_title: session?.title ?? "Open Play",

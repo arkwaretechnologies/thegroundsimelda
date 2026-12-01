@@ -15,14 +15,35 @@ import {
   BRAND_VENUE_LINE,
 } from "@/lib/brand";
 
-export const MARKETING_NAV = [
+const MARKETING_NAV_BASE = [
   { href: "/#how", label: "How it works" },
   { href: "/#schedule", label: "Schedule" },
   { href: "/#tournaments", label: "Tournaments" },
   { href: "/#about", label: "About us" },
 ] as const;
 
-export function SiteHeader() {
+export function marketingNavItems(showMembershipNav: boolean) {
+  if (!showMembershipNav) {
+    return [...MARKETING_NAV_BASE];
+  }
+  return [
+    MARKETING_NAV_BASE[0],
+    MARKETING_NAV_BASE[1],
+    { href: "/#membership", label: "Membership" },
+    MARKETING_NAV_BASE[2],
+    MARKETING_NAV_BASE[3],
+  ];
+}
+
+/** @deprecated Use marketingNavItems(showMembershipNav) */
+export const MARKETING_NAV = MARKETING_NAV_BASE;
+
+export function SiteHeader({
+  showMembershipNav = false,
+}: {
+  showMembershipNav?: boolean;
+}) {
+  const navItems = marketingNavItems(showMembershipNav);
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const { go } = useMemberGate();
@@ -90,7 +111,7 @@ export function SiteHeader() {
           aria-label="Main"
           className="hidden items-center gap-8 md:flex"
         >
-          {MARKETING_NAV.map((item) => (
+          {navItems.map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -148,7 +169,7 @@ export function SiteHeader() {
       >
         <div className="min-h-0">
           <nav aria-label="Mobile" className="flex flex-col px-6 py-4">
-            {MARKETING_NAV.map((item) => (
+            {navItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -178,7 +199,12 @@ export function SiteHeader() {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({
+  showMembershipNav = false,
+}: {
+  showMembershipNav?: boolean;
+}) {
+  const navItems = marketingNavItems(showMembershipNav);
   return (
     <footer className="border-t border-[rgba(212,168,69,0.18)] bg-black pt-14 pb-10">
       <PageShell>
@@ -197,7 +223,7 @@ export function SiteFooter() {
             aria-label="Footer"
             className="mt-8 flex flex-wrap justify-center gap-x-8 gap-y-3"
           >
-            {MARKETING_NAV.map((item) => (
+            {navItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
