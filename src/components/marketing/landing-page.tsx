@@ -21,6 +21,7 @@ import {
   MaskLines,
   Spotlight,
 } from "@/components/motion/primitives";
+import type { PublicMembershipOffer } from "@/lib/membership/offer";
 import type {
   PublicSchedule,
   PublicTournament,
@@ -167,12 +168,12 @@ function JoinSticker() {
 export function LandingPage({
   schedule,
   tournaments,
-}: {
   membershipOffer,
 }: {
   schedule: PublicSchedule;
   tournaments: PublicTournament[];
   membershipOffer: PublicMembershipOffer;
+}) {
   const reduce = useReducedMotion();
   const heroRef = useRef<HTMLElement>(null);
   const { scrollYProgress } = useScroll({
@@ -379,6 +380,7 @@ export function LandingPage({
         <PageShell>
           <SectionIntro
             index={membershipOffer.enabled ? "04" : "03"}
+            label="Tournaments"
             title={["Compete at", "The Grounds."]}
             body="From friendly round robins to full brackets — test your game against the best players in the community."
           />
@@ -392,8 +394,8 @@ export function LandingPage({
       <section id="about" className="scroll-mt-20 pb-20 sm:pb-28">
         <PageShell>
           <SectionIntro
-            index="04"
             index={membershipOffer.enabled ? "05" : "04"}
+            label="About us"
             title={["More than", "a court."]}
             body={`${BRAND_NAME} brings pickleball, a café and a bar together in one place — somewhere to play hard, slow down over coffee, and stay for one more round with friends.`}
           />
