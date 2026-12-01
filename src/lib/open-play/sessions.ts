@@ -26,8 +26,12 @@ export type OpenPlaySessionRow = {
 const PRIMARY_SELECT =
   "id, branch_id, title, starts_at, ends_at, status, max_players, court_id, courts(name), session_courts:open_play_session_courts!open_play_session_courts_session_id_fkey(court_id, court:courts!open_play_session_courts_court_id_fkey(id, name, status, is_open_play))";
 
+/** No embeds — avoids ambiguous `open_play_sessions` ↔ `courts` FKs (public homepage). */
+const PUBLIC_SELECT =
+  "id, branch_id, title, starts_at, ends_at, status, max_players, court_id";
+
 const FALLBACK_SELECT =
-  "id, branch_id, title, starts_at, ends_at, status, max_players, court_id, courts(name)";
+  "id, branch_id, title, starts_at, ends_at, status, max_players, court_id, courts!open_play_sessions_court_id_fkey(name)";
 
 /** Manila has no DST. */
 const MANILA_OFFSET = "+08:00";
@@ -66,7 +70,9 @@ function isSchemaOrRelationError(message: string): boolean {
     lower.includes("does not exist") ||
     lower.includes("schema cache") ||
     lower.includes("column") ||
-    lower.includes("foreign key")
+    lower.includes("foreign key") ||
+    lower.includes("more than one relationship") ||
+    lower.includes("could not embed")
   );
 }
 
@@ -90,12 +96,86 @@ type SessionQuery = {
   ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
 };
 
+type QuerySessionsOptions = {
+  /** Homepage / anon: flat select + separate court name lookup. */
+  publicRead?: boolean;
+};
+
+async function attachCourtNames(
+  supabase: SupabaseClient,
+  rows: OpenPlaySessionRow[]
+): Promise<OpenPlaySessionRow[]> {
+  if (rows.length === 0) return rows;
+
+  const sessionIds = rows.map((r) => r.id);
+  const directCourtIds = [
+    ...new Set(
+      rows
+        .map((r) => r.court_id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    ),
+  ];
+
+  const { data: junctionRows } = await supabase
+    .from("open_play_session_courts")
+    .select("session_id, court_id")
+    .in("session_id", sessionIds);
+
+  const allCourtIds = [
+    ...new Set([
+      ...directCourtIds,
+      ...(junctionRows ?? []).map((j) => j.court_id as string),
+    ]),
+  ];
+
+  const nameById = new Map<string, string>();
+  if (allCourtIds.length > 0) {
+    const { data: courts } = await supabase
+      .from("courts")
+      .select("id, name")
+      .in("id", allCourtIds);
+    for (const c of courts ?? []) {
+      nameById.set(c.id, c.name);
+    }
+  }
+
+  const junctionBySession = new Map<string, SessionCourtEmbed[]>();
+  for (const j of junctionRows ?? []) {
+    const sid = j.session_id as string;
+    const cid = j.court_id as string;
+    const list = junctionBySession.get(sid) ?? [];
+    const name = nameById.get(cid);
+    list.push({
+      court_id: cid,
+      court: name
+        ? { id: cid, name, status: "available", is_open_play: true }
+        : null,
+    });
+    junctionBySession.set(sid, list);
+  }
+
+  return rows.map((row) => {
+    const directName =
+      row.court_id && nameById.has(row.court_id)
+        ? nameById.get(row.court_id)!
+        : null;
+    return {
+      ...row,
+      courts: directName ? { name: directName } : row.courts,
+      session_courts: junctionBySession.get(row.id) ?? row.session_courts,
+    };
+  });
+}
+
 async function querySessions(
   supabase: SupabaseClient,
   branchId: string,
-  applyFilters: (q: SessionQuery) => SessionQuery
+  applyFilters: (q: SessionQuery) => SessionQuery,
+  options?: QuerySessionsOptions
 ): Promise<OpenPlaySessionRow[]> {
-  const selects = [PRIMARY_SELECT, FALLBACK_SELECT];
+  const selects = options?.publicRead
+    ? [PUBLIC_SELECT]
+    : [PRIMARY_SELECT, FALLBACK_SELECT];
   let lastError: string | null = null;
 
   for (const select of selects) {
@@ -110,7 +190,11 @@ async function querySessions(
     });
 
     if (!result.error) {
-      return normalizeRows(result.data);
+      const rows = normalizeRows(result.data);
+      if (options?.publicRead) {
+        return attachCourtNames(supabase, rows);
+      }
+      return rows;
     }
 
     lastError = result.error.message;
@@ -145,6 +229,25 @@ export async function listMemberOpenPlaySessionsForDate(
 
   return querySessions(supabase, branchId, (q) =>
     q.lt("starts_at", dayEndExclusive).gt("ends_at", dayStart)
+  );
+}
+
+/** Schedules overlapping [rangeStart, rangeEnd) — marketing schedule (up to BOOKING_DAYS_AHEAD). */
+export async function listOpenPlaySessionsInRange(
+  supabase: SupabaseClient,
+  branchId: string,
+  rangeStart: Date,
+  rangeEnd: Date,
+  options?: QuerySessionsOptions
+): Promise<OpenPlaySessionRow[]> {
+  const startIso = rangeStart.toISOString();
+  const endIso = rangeEnd.toISOString();
+
+  return querySessions(
+    supabase,
+    branchId,
+    (q) => q.lt("starts_at", endIso).gt("ends_at", startIso),
+    { publicRead: options?.publicRead ?? true }
   );
 }
 

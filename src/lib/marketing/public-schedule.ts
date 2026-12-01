@@ -6,7 +6,7 @@ import { DEFAULT_BRANCH_ID } from "@/lib/types/database";
 import {
   countOpenPlayRegistrations,
   countTournamentRegistrations,
-  listMemberOpenPlaySessions,
+  listOpenPlaySessionsInRange,
   sessionCourtNames,
 } from "@/lib/open-play/sessions";
 import { BOOKING_DAYS_AHEAD } from "@/lib/booking/exclusive-slots";
@@ -79,21 +79,43 @@ export async function getPublicSchedule(): Promise<PublicSchedule> {
       now.getTime() + (BOOKING_DAYS_AHEAD + 1) * 86400000
     );
 
-    const [snapshot, sessionRows] = await Promise.all([
-      fetchCourtScheduleSnapshot(supabase, branchId, now, until),
-      listMemberOpenPlaySessions(supabase, branchId).catch(() => []),
-    ]);
-
-    const sessions = sessionRows.filter(
-      (s) => new Date(s.starts_at) < until
+    const snapshot = await fetchCourtScheduleSnapshot(
+      supabase,
+      branchId,
+      now,
+      until
     );
 
-    const counts = sessions.length
-      ? await countOpenPlayRegistrations(
+    let sessionRows: Awaited<ReturnType<typeof listOpenPlaySessionsInRange>> =
+      [];
+    try {
+      // Overlap loader (same window as courts); publicRead uses simple select for anon/RLS.
+      sessionRows = await listOpenPlaySessionsInRange(
+        supabase,
+        branchId,
+        now,
+        until,
+        { publicRead: true }
+      );
+    } catch (err) {
+      if (process.env.NODE_ENV === "development") {
+        console.error("[getPublicSchedule] open play sessions:", err);
+      }
+    }
+
+    let counts = new Map<string, number>();
+    if (sessionRows.length > 0) {
+      try {
+        counts = await countOpenPlayRegistrations(
           supabase,
-          sessions.map((s) => s.id)
-        )
-      : new Map<string, number>();
+          sessionRows.map((s) => s.id)
+        );
+      } catch (err) {
+        if (process.env.NODE_ENV === "development") {
+          console.error("[getPublicSchedule] open play registration counts:", err);
+        }
+      }
+    }
 
     return {
       courts: snapshot.courts.map((c) => ({ id: c.id, name: c.name })),
@@ -107,7 +129,7 @@ export async function getPublicSchedule(): Promise<PublicSchedule> {
         starts_at: row.starts_at,
         ends_at: row.ends_at,
       })),
-      sessions: sessions.map((row) => ({
+      sessions: sessionRows.map((row) => ({
         id: row.id,
         title: row.title ?? "Open Play",
         starts_at: row.starts_at,

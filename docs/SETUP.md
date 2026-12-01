@@ -43,6 +43,8 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000). Sign up, then open `/dashboard`.
 
+Set `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` and on Vercel so the marketing homepage can load courts, Open Play, and closures reliably (anon + RLS still works for `open_play_sessions` on the default branch when the service key is omitted).
+
 Set `NEXT_PUBLIC_ADMIN_APP_URL` to your Admin deployment (same Supabase project as this app). Staff see **Reservations** in the nav, linking to Admin `/reservations`.
 
 ## 4. Member app and Admin (shared Supabase)
@@ -54,6 +56,7 @@ Use the **same** `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` 
 | Operating hours | Settings → Pricing | `branch_settings` on Book a court |
 | Closures | Reservations week grid | `court_schedule_blocks` (times only) |
 | Walk-ins | Reservations | Confirmed `bookings` (no `walk_in_label` in member UI) |
+| Open Play schedules | Admin schedules | Marketing **Schedule → Open Play** (`listOpenPlaySessionsInRange`, same branch id) |
 | Member book | — | `POST /api/bookings` → `create_booking` (insert then wallet debit; FCFS) |
 
 **Studio SQL smoke checks** (after migrations):
